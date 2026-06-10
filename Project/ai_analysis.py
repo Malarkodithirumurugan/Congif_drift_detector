@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import streamlit as st
 from typing import Any, Dict, Optional
 from groq import Groq
 
@@ -78,32 +79,18 @@ def analyze_drift_with_ai(
     severity: str,
     model_name: str = "llama-3.1-8b-instant"
 ) -> Dict[str, str]:
-    """Analyzes a configuration drift using the Groq API.
-    
-    Loads the GROQ_API_KEY from environment variables. If missing or the request fails,
-    it falls back to offline mock analysis.
-    
-    Args:
-        file_name: The configuration filename.
-        config_path: The dotted configuration key path.
-        intended_value: Expected configuration value.
-        actual_value: Deployed configuration value.
-        severity: Preset keyword severity.
-        model_name: LLM model identifier.
-        
-    Returns:
-        A dictionary containing:
-        - "technical_impact"
-        - "business_impact"
-        - "security_impact"
-        - "risk_rating"
-        - "recommendation"
-    """
-    api_key = ""
+
+    api_key = st.secrets["GROQ_API_KEY"]
 
     if not api_key:
         logger.info("GROQ_API_KEY environment variable not configured. Using offline mock analysis.")
-        return generate_mock_analysis(file_name, config_path, intended_value, actual_value, severity)
+        return generate_mock_analysis(
+            file_name,
+            config_path,
+            intended_value,
+            actual_value,
+            severity
+        )
         
     prompt = f"""
     Analyze the following configuration drift in our environment:
@@ -115,13 +102,13 @@ def analyze_drift_with_ai(
     Severity: {severity}
     
     Generate detailed and practical summaries for:
-    1. Technical Impact (How this affects systems, capacity, and deployment health)
-    2. Business Impact (How this affects end users, cost, SLAs, and brand compliance)
-    3. Security Impact (Data protection, vulnerabilities, and cyber attack risks)
-    4. Risk Rating (Categorize as 'Critical', 'High', 'Medium', or 'Low')
-    5. Recommended Fix (A brief list of operations to correct the drift)
+    1. Technical Impact
+    2. Business Impact
+    3. Security Impact
+    4. Risk Rating
+    5. Recommended Fix
     
-    Your response MUST be a valid JSON object. Do not include markdown code block syntax (like ```json). Return ONLY the raw JSON string with these exact keys:
+    Return ONLY valid JSON with:
     {{
         "technical_impact": "string",
         "business_impact": "string",
@@ -133,33 +120,47 @@ def analyze_drift_with_ai(
     
     try:
         client = Groq(api_key=api_key)
-        
-        # Call the chat completion endpoint
+
         completion = client.chat.completions.create(
             model=model_name,
             messages=[
                 {
-                    "role": "system", 
-                    "content": "You are a DevOps engineer and Cybersecurity auditor. You provide highly technical, precise, and practical drift assessments in JSON format."
+                    "role": "system",
+                    "content": "You are a DevOps engineer and Cybersecurity auditor."
                 },
-                {"role": "user", "content": prompt}
+                {
+                    "role": "user",
+                    "content": prompt
+                }
             ],
             response_format={"type": "json_object"},
             temperature=0.2
         )
-        
+
         response_text = completion.choices[0].message.content.strip()
         result = json.loads(response_text)
-        
-        # Verify all keys are present
-        required_keys = ["technical_impact", "business_impact", "security_impact", "risk_rating", "recommendation"]
+
+        required_keys = [
+            "technical_impact",
+            "business_impact",
+            "security_impact",
+            "risk_rating",
+            "recommendation"
+        ]
+
         for key in required_keys:
             if key not in result:
                 result[key] = f"Information not provided by AI. Path context: {config_path}"
-                
+
         logger.info("AI Analysis completed successfully via Groq.")
         return result
-        
+
     except Exception as e:
         logger.error(f"Groq API error: {str(e)}. Falling back to mock generator.")
-        return generate_mock_analysis(file_name, config_path, intended_value, actual_value, severity)
+        return generate_mock_analysis(
+            file_name,
+            config_path,
+            intended_value,
+            actual_value,
+            severity
+        )
